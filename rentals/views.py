@@ -1,13 +1,10 @@
-from decimal import Decimal
-
-from django.utils import timezone
 from rest_framework import status
 from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from . import database
 from .serializers import CarSerializer, RentalCreateSerializer, RentalSerializer
-from .utils import calculate_discount, calculate_late_fee
+from .services import rentals as rental_service
 
 
 @api_view(["GET"])
@@ -39,28 +36,16 @@ def create_rental(request):
     car = database.get_car_by_id(data["car_id"])
     if car is None:
         return Response({"error": "Car not found"}, status=status.HTTP_404_NOT_FOUND)
-    if not car.available:
-        return Response({"error": "Car is not available"}, status=status.HTTP_400_BAD_REQUEST)
 
-    days = data["days"]
-    gross = car.daily_rate * days
-    discount = calculate_discount(days, gross)
-    total = (gross - discount).quantize(Decimal("0.01"))
-
-    start = timezone.now()
-    end = start + timezone.timedelta(days=days)
-
-    rental = database.create_rental(
-        car_id=car.id,
-        customer_name=data["customer_name"],
-        customer_email=data["customer_email"],
-        start_date=start,
-        end_date=end,
-        total_cost=total,
-    )
-
-    car.available = False
-    database.update_car(car)
+    try:
+        rental = rental_service.create_rental(
+            car=car,
+            customer_name=data["customer_name"],
+            customer_email=data["customer_email"],
+            days=data["days"],
+        )
+    except rental_service.RentalError as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
     return Response(RentalSerializer(rental).data, status=status.HTTP_201_CREATED)
 
@@ -70,26 +55,19 @@ def return_rental(request, rental_id):
     rental = database.get_rental_by_id(rental_id)
     if rental is None:
         return Response({"error": "Rental not found"}, status=status.HTTP_404_NOT_FOUND)
-    if rental.returned:
-        return Response({"error": "Car already returned"}, status=status.HTTP_400_BAD_REQUEST)
 
-    rental.returned = True
-    rental.actual_return_date = timezone.now()
+    try:
+        rental, breakdown = rental_service.return_rental(rental)
+    except rental_service.RentalError as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
 
-    if rental.actual_return_date > rental.end_date:
-        late_days = (rental.actual_return_date - rental.end_date).days or 1
-        rental.late_fee = calculate_late_fee(late_days, rental.car.daily_rate).quantize(Decimal("0.01"))
-        rental.total_cost = rental.total_cost + rental.late_fee
-
-    database.update_rental(rental)
-
-    car = rental.car
-    car.available = True
-    database.update_car(car)
-
-    return Response(
-        {"message": "Car returned successfully", "rental": RentalSerializer(rental).data}
-    )
+    payload = {
+        "message": "Car returned successfully",
+        "rental": RentalSerializer(rental).data,
+    }
+    if breakdown:
+        payload["points_awarded"] = breakdown.as_dict()
+    return Response(payload)
 
 
 @api_view(["GET"])
