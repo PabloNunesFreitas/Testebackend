@@ -51,10 +51,13 @@ A API estará disponível em `http://localhost:8000/api/`
 - `GET /api/cars/` - Listar todos os carros disponíveis
 - `GET /api/cars/{id}/` - Obter detalhes de um carro específico
 - `POST /api/rentals/create/` - Criar uma nova locação
-- `POST /api/rentals/{id}/return/` - Devolver um carro alugado
+- `POST /api/rentals/{id}/return/` - Devolver um carro alugado (concede pontos automaticamente)
 - `GET /api/rentals/` - Listar todas as locações
 - `GET /api/rentals/customer/{email}/` - Obter locações por email do cliente
 - `GET /api/stats/` - Obter estatísticas de locações
+- `GET /api/rewards/customer/{email}/` - Saldo de recompensas do cliente
+- `GET /api/rewards/customer/{email}/history/` - Histórico de transações de pontos (filtro `?type=earned|redeemed`)
+- `POST /api/rewards/apply/` - Resgatar pontos como desconto em locação ativa
 
 ### Painel Admin
 
