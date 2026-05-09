@@ -3,8 +3,17 @@ from rest_framework.decorators import api_view
 from rest_framework.response import Response
 
 from . import database
-from .serializers import CarSerializer, RentalCreateSerializer, RentalSerializer
+from .models import Rental, RewardTransaction
+from .serializers import (
+    ApplyRewardsSerializer,
+    CarSerializer,
+    RentalCreateSerializer,
+    RentalSerializer,
+    RewardAccountSerializer,
+    RewardTransactionSerializer,
+)
 from .services import rentals as rental_service
+from .services import rewards as rewards_service
 
 
 @api_view(["GET"])
@@ -85,3 +94,60 @@ def get_customer_rentals(request, customer_email):
 @api_view(["GET"])
 def get_stats(request):
     return Response(database.get_rental_stats())
+
+
+@api_view(["GET"])
+def get_customer_rewards(request, customer_email):
+    account = rewards_service.get_account_by_email(customer_email)
+    if not account:
+        return Response({"error": "Customer not found"}, status=status.HTTP_404_NOT_FOUND)
+    return Response(RewardAccountSerializer(account).data)
+
+
+@api_view(["GET"])
+def get_rewards_history(request, customer_email):
+    account = rewards_service.get_account_by_email(customer_email)
+    if not account:
+        return Response({"error": "Customer not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    qs = account.transactions.all()
+    tx_type = request.query_params.get("type")
+    if tx_type in {RewardTransaction.EARNED, RewardTransaction.REDEEMED}:
+        qs = qs.filter(type=tx_type)
+
+    return Response(
+        {
+            "customer_email": account.customer.email,
+            "transactions": RewardTransactionSerializer(qs, many=True).data,
+        }
+    )
+
+
+@api_view(["POST"])
+def apply_rewards(request):
+    serializer = ApplyRewardsSerializer(data=request.data)
+    if not serializer.is_valid():
+        return Response(serializer.errors, status=status.HTTP_400_BAD_REQUEST)
+
+    data = serializer.validated_data
+    rental = Rental.objects.filter(pk=data["rental_id"]).select_related("car").first()
+    if not rental:
+        return Response({"error": "Rental not found"}, status=status.HTTP_404_NOT_FOUND)
+
+    try:
+        result = rewards_service.redeem_points(
+            rental=rental,
+            customer_email=data["customer_email"],
+            points_to_redeem=data["points_to_redeem"],
+        )
+    except ValueError as exc:
+        return Response({"error": str(exc)}, status=status.HTTP_400_BAD_REQUEST)
+
+    return Response(
+        {
+            "message": "Pontos resgatados com sucesso",
+            "discount_applied": float(result["discount"]),
+            "remaining_points": result["remaining_balance"],
+            "rental": RentalSerializer(rental).data,
+        }
+    )
